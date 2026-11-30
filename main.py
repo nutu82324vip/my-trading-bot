@@ -3,14 +3,16 @@ import logging
 import os
 import random
 import re
+import io
 from datetime import datetime, timezone, timedelta
+from PIL import Image, ImageDraw, ImageFont
 
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
-from aiogram.types import FSInputFile
+from aiogram.types import FSInputFile, BufferedInputFile
 from aiohttp import web
 
 # ================= НАСТРОЙКИ =================
@@ -197,31 +199,42 @@ def get_interval_kb(lang):
     b.adjust(3)
     return b.as_markup()
 
-# ================= ФУНКЦИЯ РАСЧЕТА ВРЕМЕНИ ВХОДА =================
-def calculate_entry_time(interval_str):
-    now = datetime.now(timezone.utc)
+# ================= ГЕНЕРАЦИЯ КАРТИНКИ =================
+def generate_signal_image(asset, exp, intv, direction, entry_time):
+    # Если направление ВВЕРХ, берем bull.png, если ВНИЗ - bear.png
+    img_path = "bull.png" if direction == "ВВЕРХ" else "bear.png"
     
-    # Парсим интервал, чтобы понять, на сколько минут округлять
-    if "S" in interval_str: # Секунды (S5, S10...)
-        # Для секунд ставим время ровно на следующую минуту
-        next_minute = (now + timedelta(minutes=1)).replace(second=0, microsecond=0)
-        return next_minute.strftime("%H:%M")
-    elif "M" in interval_str: # Минуты (M1, M5...)
-        # Извлекаем число минут
-        minutes = int(re.search(r'M(\d+)', interval_str).group(1))
-        if minutes == 1:
-            # Для 1 минуты ставим ровно на след. минуту
-            next_minute = (now + timedelta(minutes=1)).replace(second=0, microsecond=0)
-            return next_minute.strftime("%H:%M")
-        else:
-            # Для 5, 15 минут округляем до следующего шага
-            minute = now.minute
-            next_time = now + timedelta(minutes=(minutes - (minute % minutes)))
-            return next_time.strftime("%H:%M")
-    else:
-        # По умолчанию на след. минуту
-        next_minute = (now + timedelta(minutes=1)).replace(second=0, microsecond=0)
-        return next_minute.strftime("%H:%M")
+    try:
+        img = Image.open(img_path).convert("RGBA")
+    except FileNotFoundError:
+        img = Image.new("RGBA", (1080, 1080), (0, 0, 0, 255))
+    
+    draw = ImageDraw.Draw(img)
+    
+    try:
+        font_large = ImageFont.truetype("arialbd.ttf", 70)
+        font_medium = ImageFont.truetype("arialbd.ttf", 50)
+    except IOError:
+        font_large = ImageFont.load_default()
+        font_medium = ImageFont.load_default()
+
+    # Цвет текста: зеленый для ВВЕРХ, красный для ВНИЗ
+    text_color = (0, 255, 0) if direction == "ВВЕРХ" else (255, 0, 0)
+    white_color = (255, 255, 255)
+    
+    # Текст пишется поверх твоих картинок (настраивай Y-координаты под свои картинки)
+    # X=540 (центр)
+    draw.text((540, 200), f"Актив: {asset}", font=font_large, fill=white_color, anchor="mm")
+    draw.text((540, 500), f"Направление: {direction}", font=font_large, fill=text_color, anchor="mm")
+    draw.text((540, 650), f"Время входа: {entry_time} UTC", font=font_medium, fill=white_color, anchor="mm")
+    draw.text((540, 800), f"Экспирация: {exp}", font=font_medium, fill=white_color, anchor="mm")
+    draw.text((540, 880), f"Интервал: {intv}", font=font_medium, fill=white_color, anchor="mm")
+
+    bio = io.BytesIO()
+    bio.name = 'signal.png'
+    img.save(bio, 'PNG')
+    bio.seek(0)
+    return bio
 
 # ================= ХЕНДЛЕРЫ =================
 
@@ -246,14 +259,31 @@ async def bypass_registration(message: types.Message, state: FSMContext):
 async def set_lang(callback: types.CallbackQuery, state: FSMContext):
     lang = callback.data.split("_")[1]
     await state.update_data(lang=lang)
-    await callback.message.edit_text(get_text(lang, "reg_text"), reply_markup=get_reg_kb(lang), disable_web_page_preview=True)
+    
+    # Удаляем сообщение с выбором языка
+    try:
+        await callback.message.delete()
+    except:
+        pass
+        
+    msg = await callback.message.answer(get_text(lang, "reg_text"), reply_markup=get_reg_kb(lang), disable_web_page_preview=True)
+    await state.update_data(last_msg_id=msg.message_id)
     await state.set_state(RegStates.reg_link)
     await callback.answer()
 
 @user_dp.callback_query(RegStates.reg_link, F.data == "reg_done")
 async def reg_done(callback: types.CallbackQuery, state: FSMContext):
     data = await state.get_data()
-    await callback.message.edit_text(get_text(data.get("lang", "ru"), "ask_id"))
+    lang = data.get("lang", "ru")
+    
+    # Удаляем сообщение с регистрацией
+    try:
+        await callback.message.delete()
+    except:
+        pass
+        
+    msg = await callback.message.answer(get_text(lang, "ask_id"))
+    await state.update_data(last_msg_id=msg.message_id)
     await state.set_state(RegStates.wait_id)
     await callback.answer()
 
@@ -263,11 +293,19 @@ async def process_id(message: types.Message, state: FSMContext):
     lang = data.get("lang", "ru")
     text = message.text.strip()
     
+    # Удаляем сообщение с ID
+    try:
+        await message.delete()
+    except:
+        pass
+    
     if not re.fullmatch(r"\d{8}", text):
-        await message.answer(get_text(lang, "invalid_id"))
+        msg = await message.answer(get_text(lang, "invalid_id"))
+        await state.update_data(last_msg_id=msg.message_id)
         return
     
-    await message.answer(get_text(lang, "wait_admin"))
+    msg = await message.answer(get_text(lang, "wait_admin"))
+    await state.update_data(last_msg_id=msg.message_id)
     
     username = message.from_user.username
     username_display = f"@{username}" if username else message.from_user.first_name
@@ -295,7 +333,15 @@ async def process_id(message: types.Message, state: FSMContext):
 @user_dp.callback_query(F.data == "dep_done")
 async def deposit_done(callback: types.CallbackQuery, state: FSMContext):
     data = await state.get_data()
-    await send_success_screen(callback.message.chat.id, data.get("lang", "ru"))
+    lang = data.get("lang", "ru")
+    
+    # Удаляем сообщение с депозитом
+    try:
+        await callback.message.delete()
+    except:
+        pass
+        
+    await send_success_screen(callback.message.chat.id, lang)
     await state.set_state(SignalStates.main_menu)
     await callback.answer()
 
@@ -311,7 +357,15 @@ async def send_success_screen(chat_id, lang):
 @user_dp.callback_query(SignalStates.main_menu, F.data == "menu_manual")
 async def manual_signal(callback: types.CallbackQuery, state: FSMContext):
     data = await state.get_data()
-    await callback.message.edit_text(get_text(data.get("lang", "ru"), "choose_cat"), reply_markup=get_categories_kb(data.get("lang", "ru")))
+    lang = data.get("lang", "ru")
+    
+    # Удаляем сообщение с кнопкой "Перейти к сигналам"
+    try:
+        await callback.message.delete()
+    except:
+        pass
+        
+    await callback.message.answer(get_text(lang, "choose_cat"), reply_markup=get_categories_kb(lang))
     await state.set_state(SignalStates.category)
     await callback.answer()
 
@@ -321,7 +375,14 @@ async def choose_category(callback: types.CallbackQuery, state: FSMContext):
     lang = data.get("lang", "ru")
     cat = callback.data.split("_")[1]
     await state.update_data(cat=cat)
-    await callback.message.edit_text(get_text(lang, "choose_asset"), reply_markup=get_assets_kb(lang, cat))
+    
+    # Удаляем сообщение с категориями
+    try:
+        await callback.message.delete()
+    except:
+        pass
+        
+    await callback.message.answer(get_text(lang, "choose_asset"), reply_markup=get_assets_kb(lang, cat))
     await state.set_state(SignalStates.asset)
     await callback.answer()
 
@@ -329,7 +390,13 @@ async def choose_category(callback: types.CallbackQuery, state: FSMContext):
 async def back_to_menu(callback: types.CallbackQuery, state: FSMContext):
     data = await state.get_data()
     lang = data.get("lang", "ru")
-    await callback.message.edit_text(get_text(lang, "main_menu"), reply_markup=get_main_menu_kb(lang))
+    
+    try:
+        await callback.message.delete()
+    except:
+        pass
+        
+    await callback.message.answer(get_text(lang, "main_menu"), reply_markup=get_main_menu_kb(lang))
     await state.set_state(SignalStates.main_menu)
     await callback.answer()
 
@@ -342,7 +409,14 @@ async def choose_asset(callback: types.CallbackQuery, state: FSMContext):
     idx = int(parts[2])
     asset = ASSETS[cat][idx]
     await state.update_data(asset=asset)
-    await callback.message.edit_text(get_text(lang, "choose_exp"), reply_markup=get_expiration_kb(lang))
+    
+    # Удаляем сообщение с активами
+    try:
+        await callback.message.delete()
+    except:
+        pass
+        
+    await callback.message.answer(get_text(lang, "choose_exp"), reply_markup=get_expiration_kb(lang))
     await state.set_state(SignalStates.expiration)
     await callback.answer()
 
@@ -350,7 +424,13 @@ async def choose_asset(callback: types.CallbackQuery, state: FSMContext):
 async def back_to_cat(callback: types.CallbackQuery, state: FSMContext):
     data = await state.get_data()
     lang = data.get("lang", "ru")
-    await callback.message.edit_text(get_text(lang, "choose_cat"), reply_markup=get_categories_kb(lang))
+    
+    try:
+        await callback.message.delete()
+    except:
+        pass
+        
+    await callback.message.answer(get_text(lang, "choose_cat"), reply_markup=get_categories_kb(lang))
     await state.set_state(SignalStates.category)
     await callback.answer()
 
@@ -360,7 +440,14 @@ async def choose_expiration(callback: types.CallbackQuery, state: FSMContext):
     lang = data.get("lang", "ru")
     exp = callback.data.split("_", 1)[1]
     await state.update_data(exp=exp)
-    await callback.message.edit_text(get_text(lang, "choose_int"), reply_markup=get_interval_kb(lang))
+    
+    # Удаляем сообщение с экспирацией
+    try:
+        await callback.message.delete()
+    except:
+        pass
+        
+    await callback.message.answer(get_text(lang, "choose_int"), reply_markup=get_interval_kb(lang))
     await state.set_state(SignalStates.interval)
     await callback.answer()
 
@@ -373,15 +460,33 @@ async def choose_interval(callback: types.CallbackQuery, state: FSMContext):
     await state.set_state(SignalStates.loading)
     await callback.answer()
     
+    # Удаляем сообщение с интервалом
+    try:
+        await callback.message.delete()
+    except:
+        pass
+    
+    # Красивая и подробная загрузка
+    msg = await callback.message.answer(get_text(lang, "loading") + "0% ⏳")
+    
     for i in range(10, 110, 10):
-        await asyncio.sleep(0.3)
-        text = get_text(lang, "loading") + f"`{i}%` " + ("🟩" * (i//10)) + ("⬜" * (10 - i//10))
+        await asyncio.sleep(0.4)
+        if i == 30:
+            status = "Анализ волатильности... 📊"
+        elif i == 60:
+            status = "Поиск точки входа... 🎯"
+        elif i == 90:
+            status = "Проверка тренда... 📈"
+        else:
+            status = get_text(lang, "loading")
+            
+        text = status + f"\n`{i}%` " + ("🟩" * (i//10)) + ("⬜" * (10 - i//10))
         try:
-            await callback.message.edit_text(text, parse_mode="Markdown")
+            await msg.edit_text(text, parse_mode="Markdown")
         except:
             pass 
     
-    await send_signal(callback.message, state, manual=True)
+    await send_signal(msg, state, manual=True)
 
 @user_dp.callback_query(SignalStates.main_menu, F.data == "menu_auto")
 async def auto_signal(callback: types.CallbackQuery, state: FSMContext):
@@ -390,15 +495,32 @@ async def auto_signal(callback: types.CallbackQuery, state: FSMContext):
     await state.set_state(SignalStates.loading)
     await callback.answer()
     
+    # Удаляем сообщение с кнопкой авто-поиска
+    try:
+        await callback.message.delete()
+    except:
+        pass
+    
+    msg = await callback.message.answer(get_text(lang, "loading") + "0% ⏳")
+    
     for i in range(10, 110, 10):
-        await asyncio.sleep(0.3)
-        text = get_text(lang, "loading") + f"`{i}%` " + ("🟩" * (i//10)) + ("⬜" * (10 - i//10))
+        await asyncio.sleep(0.4)
+        if i == 30:
+            status = "Анализ волатильности... 📊"
+        elif i == 60:
+            status = "Поиск точки входа... 🎯"
+        elif i == 90:
+            status = "Проверка тренда... 📈"
+        else:
+            status = get_text(lang, "loading")
+            
+        text = status + f"\n`{i}%` " + ("🟩" * (i//10)) + ("⬜" * (10 - i//10))
         try:
-            await callback.message.edit_text(text, parse_mode="Markdown")
+            await msg.edit_text(text, parse_mode="Markdown")
         except:
             pass
     
-    await send_signal(callback.message, state, manual=False)
+    await send_signal(msg, state, manual=False)
 
 async def send_signal(message: types.Message, state: FSMContext, manual: bool):
     data = await state.get_data()
@@ -417,8 +539,9 @@ async def send_signal(message: types.Message, state: FSMContext, manual: bool):
     direction = random.choice(["ВВЕРХ", "ВНИЗ"])
     direction_emoji = "🟢" if direction == "ВВЕРХ" else "🔴"
     
-    # ТОЧНЫЙ РАСЧЕТ ВРЕМЕНИ
-    entry_time = calculate_entry_time(intv)
+    # Точное время: текущее + 1 минута (как ты просил, если сейчас 22:14, будет 22:15)
+    now = datetime.now(timezone.utc)
+    entry_time = (now + timedelta(minutes=1)).strftime("%H:%M")
     
     signal_text = get_text(lang, "signal", 
         asset=asset, 
@@ -429,15 +552,20 @@ async def send_signal(message: types.Message, state: FSMContext, manual: bool):
         int=intv
     )
     
-    img_path = "bull.png" if direction == "ВВЕРХ" else "bear.png"
+    # Генерируем картинку с текстом поверх твоих картинок
     try:
-        photo = FSInputFile(img_path)
+        signal_image = generate_signal_image(asset, exp, intv, direction, entry_time)
+        photo = BufferedInputFile(signal_image.read(), filename="signal.png")
+        
         await message.answer_photo(photo=photo, caption=signal_text)
+        
+        # Удаляем сообщение с загрузкой
         try:
             await message.delete()
         except:
             pass
-    except Exception:
+    except Exception as e:
+        logging.error(f"Ошибка генерации картинки: {e}")
         await message.edit_text(signal_text)
     
     await asyncio.sleep(1)
