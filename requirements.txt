@@ -1,3 +1,2 @@
-fastapi
-uvicorn
-tradingview-ta
+aiogram==3.13.1
+Pillow==10.2.0
