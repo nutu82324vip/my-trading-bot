@@ -13,6 +13,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.types import FSInputFile, BufferedInputFile
+from aiohttp import web
 
 # ================= НАСТРОЙКИ =================
 USER_BOT_TOKEN = os.getenv("USER_BOT_TOKEN", "ТОКЕН_ОСНОВНОГО_БОТА")
@@ -36,7 +37,6 @@ ASSETS = {
     "stock": ["🍎 Apple", "🚗 Tesla", "🤖 Microsoft", "🛒 Amazon"],
     "index": ["📊 US100 OTC", "📈 SP500", "📉 VIX OTC"]
 }
-# (Если нужно, я могу снова вставить весь твой огромный список, но для теста оставил по 5 штук. Скажи, если вернуть все 80+)
 
 EXPIRATIONS = ["1 минута", "3 минуты", "5 минут"]
 INTERVALS = ["M1 (1 мин)", "M5 (5 мин)", "M15 (15 мин)"]
@@ -66,7 +66,6 @@ TEXTS = {
         "back": "🔙 Назад",
         "rejected": "❌ Заявка отклонена."
     }
-    # Для краткости оставил только RU. Если нужно EN/UA - добавь по аналогии.
 }
 
 class RegStates(StatesGroup):
@@ -151,47 +150,29 @@ def get_interval_kb(lang):
 
 # ================= ГЕНЕРАЦИЯ КАРТИНКИ СИГНАЛА =================
 def generate_signal_image(asset, exp, intv, direction, entry_time):
-    # Выбираем фон: бык для ВВЕРХ, медведь для ВНИЗ
     img_path = "bull.png" if direction == "ВВЕРХ" else "bear.png"
-    
     try:
         img = Image.open(img_path).convert("RGBA")
     except FileNotFoundError:
-        # Если картинки нет, создаем черный фон
         img = Image.new("RGBA", (1080, 1080), (0, 0, 0, 255))
     
     draw = ImageDraw.Draw(img)
-    
-    # Пытаемся загрузить красивый шрифт
     try:
-        font_large = ImageFont.truetype("arialbd.ttf", 70) # Жирный шрифт
+        font_large = ImageFont.truetype("arialbd.ttf", 70)
         font_medium = ImageFont.truetype("arialbd.ttf", 50)
     except IOError:
-        # Если шрифта нет, используем стандартный
         font_large = ImageFont.load_default()
         font_medium = ImageFont.load_default()
 
-    # Настройки текста
-    text_color = (0, 255, 0) if direction == "ВВЕРХ" else (255, 0, 0) # Зеленый или Красный
+    text_color = (0, 255, 0) if direction == "ВВЕРХ" else (255, 0, 0)
     white_color = (255, 255, 255)
     
-    # Координаты для текста (настраивай под свои картинки, если нужно)
-    # Предполагаем, что картинка 1080x1080 или около того
-    
-    # 1. Название актива (сверху)
     draw.text((540, 200), f"Актив: {asset}", font=font_large, fill=white_color, anchor="mm")
-    
-    # 2. Направление (в центре)
     draw.text((540, 500), f"Направление: {direction}", font=font_large, fill=text_color, anchor="mm")
-    
-    # 3. Время входа
     draw.text((540, 650), f"Время входа: {entry_time} UTC", font=font_medium, fill=white_color, anchor="mm")
-    
-    # 4. Экспирация и Интервал (снизу)
     draw.text((540, 800), f"Экспирация: {exp}", font=font_medium, fill=white_color, anchor="mm")
     draw.text((540, 880), f"Интервал: {intv}", font=font_medium, fill=white_color, anchor="mm")
 
-    # Сохраняем в память
     bio = io.BytesIO()
     bio.name = 'signal.png'
     img.save(bio, 'PNG')
@@ -199,7 +180,6 @@ def generate_signal_image(asset, exp, intv, direction, entry_time):
     return bio
 
 # ================= ХЕНДЛЕРЫ =================
-
 @user_dp.message(CommandStart())
 async def cmd_start(message: types.Message, state: FSMContext):
     await state.clear()
@@ -315,7 +295,6 @@ async def choose_interval(callback: types.CallbackQuery, state: FSMContext):
     await state.set_state(SignalStates.loading)
     await callback.answer()
     
-    # Красивая загрузка
     for i in range(10, 110, 10):
         await asyncio.sleep(0.2)
         text = get_text(lang, "loading") + f"`{i}%` " + ("🟩" * (i//10)) + ("⬜" * (10 - i//10))
@@ -344,7 +323,7 @@ async def send_signal(message: types.Message, state: FSMContext, manual: bool):
     direction_emoji = "🟢" if direction == "ВВЕРХ" else "🔴"
     
     now = datetime.now(timezone.utc)
-    entry_time = (now + timedelta(minutes=2)).strftime("%H:%M") # +2 минуты для реалистичности
+    entry_time = (now + timedelta(minutes=2)).strftime("%H:%M")
     
     signal_text = get_text(lang, "signal", 
         asset=asset, 
@@ -355,22 +334,16 @@ async def send_signal(message: types.Message, state: FSMContext, manual: bool):
         int=intv
     )
     
-    # ГЕНЕРИРУЕМ КАРТИНКУ С ТЕКСТОМ
     try:
         signal_image = generate_signal_image(asset, exp, intv, direction, entry_time)
         photo = BufferedInputFile(signal_image.read(), filename="signal.png")
-        
-        # Отправляем сгенерированную картинку
         await message.answer_photo(photo=photo, caption=signal_text)
-        
-        # Удаляем старое сообщение с загрузкой
         try:
             await message.delete()
         except:
             pass
     except Exception as e:
         logging.error(f"Ошибка генерации картинки: {e}")
-        # Если картинка не сгенерировалась, отправляем просто текст
         await message.edit_text(signal_text)
     
     await asyncio.sleep(1)
@@ -404,12 +377,27 @@ async def admin_reject(callback: types.CallbackQuery):
         await callback.message.answer(f"Ошибка: {e}")
     await callback.answer()
 
+# ================= МИНИ-СЕРВЕР ДЛЯ RENDER =================
+async def handle(request):
+    return web.Response(text="Bot is running!")
+
+async def start_dummy_server():
+    port = int(os.environ.get("PORT", 8080))
+    app = web.Application()
+    app.router.add_get("/", handle)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, '0.0.0.0', port)
+    await site.start()
+    print(f"Мини-сервер запущен на порту {port}")
+
 # ================= ЗАПУСК =================
 async def main():
-    print("Бот Master Trade запущен! Генерация картинок активна.")
+    print("Бот Master Trade запущен!")
+    await start_dummy_server() # Запускаем мини-сервер
     await asyncio.gather(
-        user_dp.start_polling(user_bot),
-        admin_dp.start_polling(admin_bot)
+        user_dp.start_polling(user_bot, drop_pending_updates=True), 
+        admin_dp.start_polling(admin_bot, drop_pending_updates=True)
     )
 
 if __name__ == "__main__":
