@@ -3,16 +3,14 @@ import logging
 import os
 import random
 import re
-import io
 from datetime import datetime, timezone, timedelta
-from PIL import Image, ImageDraw, ImageFont
 
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
-from aiogram.types import FSInputFile, BufferedInputFile
+from aiogram.types import FSInputFile
 from aiohttp import web
 
 # ================= НАСТРОЙКИ =================
@@ -31,28 +29,79 @@ admin_dp = Dispatcher()
 
 # ================= АКТИВЫ =================
 ASSETS = {
-    "currency": ["🇪🇺🇺🇸 EUR/USD OTC", "🇦🇺🇺🇸 AUD/USD OTC", "🇬🇧🇯🇵 GBP/JPY OTC", "🇺🇸🇯🇵 USD/JPY OTC", "🇬🇧🇺🇸 GBP/USD OTC"],
-    "crypto": ["₿ Bitcoin", "🪙 Bitcoin OTC", "💎 Ethereum", "🪙 Solana", "🪙 Dogecoin"],
-    "commodity": ["🥇 Gold", "🥈 Silver", "🛢️ Oil", "⛽ Gas"],
-    "stock": ["🍎 Apple", "🚗 Tesla", "🤖 Microsoft", "🛒 Amazon"],
-    "index": ["📊 US100 OTC", "📈 SP500", "📉 VIX OTC"]
+    "currency": [
+        "🇪🇺🇺🇸 EUR/USD OTC", "🇦🇺🇺🇸 AUD/USD OTC", "🇪🇺🇬🇧 EUR/GBP OTC", "🇦🇺🇨🇭 AUD/CHF OTC",
+        "🇦🇺🇳🇿 AUD/NZD OTC", "🇪🇺🇹🇷 EUR/TRY OTC", "🇬🇧🇦🇺 GBP/AUD OTC", "🇺🇸🇧🇷 USD/BRL OTC",
+        "🇺🇸🇲🇽 USD/MXN OTC", "🇺🇸🇲🇾 USD/MYR OTC", "🇺🇸🇵🇭 USD/PHP OTC", "🇺🇸🇻🇳 USD/VND OTC",
+        "🇿🇦🇺🇸 ZAR/USD OTC", "🇺🇦🇺🇸 UAH/USD OTC", "🇳🇬🇺🇸 NGN/USD OTC", "🇦🇪🇨🇳 AED/CNY OTC",
+        "🇦🇺🇨🇦 AUD/CAD OTC", "🇧🇭🇨🇳 BHD/CNY OTC", "🇪🇺🇨🇭 EUR/CHF OTC", "🇴🇲🇨🇳 OMR/CNY OTC",
+        "🇶🇦🇨🇳 QAR/CNY OTC", "🇹🇳🇺🇸 TND/USD OTC", "🇺🇸🇧🇩 USD/BDT OTC", "🇺🇸🇵🇰 USD/PKR OTC",
+        "🇯🇴🇨🇳 JOD/CNY OTC", "🇺🇸🇦🇷 USD/ARS OTC", "🇨🇦🇯🇵 CAD/JPY OTC", "🇺🇸🇮🇳 USD/INR OTC",
+        "🇺🇸🇮🇩 USD/IDR OTC", "🇾🇪🇺🇸 YER/USD OTC", "🇪🇺🇯🇵 EUR/JPY OTC", "🇺🇸🇩🇿 USD/DZD OTC",
+        "🇺🇸🇨🇴 USD/COP OTC", "🇺🇸🇨🇱 USD/CLP OTC", "🇺🇸🇨🇦 USD/CAD OTC", "🇺🇸🇹🇭 USD/THB OTC",
+        "🇲🇦🇺🇸 MAD/USD OTC", "🇺🇸🇯🇵 USD/JPY OTC", "🇬🇧🇯🇵 GBP/JPY OTC", "🇱🇧🇺🇸 LBP/USD OTC",
+        "🇸🇦🇨🇳 SAR/CNY OTC", "🇰🇪🇺🇸 KES/USD OTC", "🇨🇭🇯🇵 CHF/JPY OTC", "🇨🇦🇨🇭 CAD/CHF OTC",
+        "🇪🇺🇭🇺 EUR/HUF OTC", "🇨🇭🇳🇴 CHF/NOK OTC", "🇦🇺🇯🇵 AUD/JPY OTC", "🇺🇸🇸🇬 USD/SGD OTC",
+        "🇺🇸🇪🇬 USD/EGP OTC", "🇺🇸🇨🇭 USD/CHF OTC", "🇺🇸🇨🇳 USD/CNH OTC", "🇳🇿🇺🇸 NZD/USD OTC",
+        "🇳🇿🇯🇵 NZD/JPY OTC", "🇪🇺🇳🇿 EUR/NZD OTC", "🇬🇧🇺🇸 GBP/USD OTC", "🇬🇧🇨🇭 GBP/CHF OTC",
+        "🇬🇧🇨🇦 GBP/CAD OTC", "🇦🇺🇨🇭 AUD/CHF", "🇦🇺🇺🇸 AUD/USD", "🇺🇸🇨🇦 USD/CAD",
+        "🇺🇸🇯🇵 USD/JPY", "🇪🇺🇺🇸 EUR/USD", "🇬🇧🇺🇸 GBP/USD", "🇪🇺🇬🇧 EUR/GBP",
+        "🇬🇧🇨🇭 GBP/CHF", "🇬🇧🇦🇺 GBP/AUD", "🇪🇺🇨🇭 EUR/CHF", "🇪🇺🇨🇦 EUR/CAD",
+        "🇪🇺🇦🇺 EUR/AUD", "🇯🇵🇨🇦 CAD/JPY", "🇯🇵🇨🇭 CHF/JPY", "🇦🇺🇨🇦 AUD/CAD",
+        "🇦🇺🇯🇵 AUD/JPY", "🇬🇧🇯🇵 GBP/JPY", "🇪🇺🇯🇵 EUR/JPY", "🇨🇦🇨🇭 CAD/CHF",
+        "🇳🇿🇺🇸 NZD/USD", "🇺🇸🇨🇭 USD/CHF", "🇬🇧🇨🇦 GBP/CAD", "🇦🇺🇳🇿 AUD/NZD",
+        "🇨🇦🇯🇵 CAD/JPY", "🇨🇭🇯🇵 CHF/JPY", "🇳🇿🇯🇵 NZD/JPY"
+    ],
+    "crypto": [
+        "🪙 Bitcoin OTC", "🪙 Avalanche OTC", "🪙 Litecoin OTC", "🪙 Solana OTC", "🪙 Dogecoin OTC",
+        "🪙 BNB OTC", "🪙 Polygon OTC", "🪙 Bitcoin ETF OTC", "🪙 Chainlink OTC", "🪙 Toncoin OTC",
+        "🪙 Cardano OTC", "🪙 Ethereum OTC", "Ξ Ethereum", "🪙 Polkadot OTC", "🪙 Dash",
+        "🪙 TRON OTC", "₿ Bitcoin", "🪙 BCH/EUR", "🪙 BCH/GBP", "🪙 BCH/JPY",
+        "🪙 BTC/GBP", "🪙 BTC/JPY", "🪙 Solana", "🪙 Chainlink", "🪙 BNB",
+        "🪙 Ripple", "🪙 Dogecoin", "🪙 Cardano", "🪙 TRON", "🪙 Avalanche",
+        "🪙 Polkadot", "🪙 Litecoin", "🪙 Toncoin", "🪙 Shiba Inu", "🪙 NEAR",
+        "🪙 Cosmos", "🪙 Uniswap", "🪙 Aptos", "🪙 Arbitrum", "🪙 Optimism",
+        "🪙 Sui", "🪙 Injective", "🪙 Filecoin", "🪙 Ethereum Classic", "🪙 Bitcoin Cash",
+        "🪙 Stellar", "🪙 Hedera", "🪙 Pepe"
+    ],
+    "commodity": [
+        "🛢️ Brent Oil OTC", "🛢️ WTI Crude Oil OTC", "🥈 Silver OTC", "🥇 Gold OTC",
+        "⛽ Natural Gas OTC", "⚪ Palladium spot OTC", "🔘 Platinum spot", "🥇 Gold"
+    ],
+    "stock": [
+        "💻 Intel OTC", "🛒 Amazon OTC", "🎬 Netflix OTC", "🪟 Microsoft OTC", "🛒 Alibaba OTC",
+        "⛽ ExxonMobil OTC", "🍔 McDonald's OTC", "💊 Pfizer Inc OTC", "🎮 GameStop Corp OTC",
+        "💳 American Express OTC", "🚗 Tesla OTC", "💳 VISA OTC", "⛏️ Marathon Digital Holdings OTC",
+        "🍎 Apple OTC", "🏦 Citigroup Inc OTC", "🪙 Coinbase Global OTC", "📘 FACEBOOK INC OTC",
+        "⚡ Advanced Micro Devices OTC", "💊 Johnson & Johnson OTC", "📦 FedEx OTC", "✈️ Boeing Company OTC",
+        "🤖 Palantir Technologies OTC", "🌐 Cisco OTC"
+    ],
+    "index": [
+        "📊 US100 OTC", "📈 SP500", "📊 SP500 OTC", "🇦🇺 AUS 200", "📉 VIX OTC"
+    ]
 }
 
 EXPIRATIONS = ["1 минута", "3 минуты", "5 минут"]
-INTERVALS = ["M1 (1 мин)", "M5 (5 мин)", "M15 (15 мин)"]
+INTERVALS = [
+    "S5 (5 сек)", "S10 (10 сек)", "S15 (15 сек)", "S30 (30 сек)", 
+    "M1 (1 мин)", "M2 (2 мин)", "M3 (3 мин)", "M4 (4 мин)", "M5 (5 мин)", 
+    "M6 (6 мин)", "M7 (7 мин)", "M8 (8 мин)", "M9 (9 мин)", "M10 (10 мин)", 
+    "M12 (12 мин)", "M15 (15 мин)", "M30 (30 мин)", "H1", "H4", "D1"
+]
 
 # ================= ТЕКСТА =================
 TEXTS = {
     "ru": {
-        "choose_lang": "Выберите язык:",
-        "reg_text": "Привет! 👋\n\nЗарегистрируйся по ссылке:\n👇 Нажми на кнопку ниже\n\nПосле регистрации нажми 'Готово'.",
+        "choose_lang": "Выберите язык / Select language / Оберіть мову",
+        "welcome_text": "👋 Привет, {name}!\n\nДобро пожаловать в MASTER TRADE 👑\n\nТы попал в пространство трейдинга, где тебя ждут торговые сигналы, обучение и поддержка команды.\n\n📊 Здесь ты найдёшь:\n— Сигналы для торговли\n— VIP-канал с аналитикой\n— Академию трейдинга\n— Чат с участниками команды\n— Обучение и разборы сделок\n\nВсё необходимое для твоего старта собрано в одном месте.\n\n🔥 Готов познакомиться с MASTER TRADE и начать свой путь?",
+        "reg_text": "👋 Привет! Добро пожаловать в MASTER TRADE.\n\nШаг 1: Зарегистрируйся по нашей ссылке ниже 👇\nПосле регистрации нажми кнопку «Готово».",
         "btn_reg": "🔗 Регистрация",
         "btn_done": "✅ Готово",
-        "ask_id": "Отправь свой ID (только 8 цифр):",
-        "invalid_id": "❌ Ошибка! ID должен состоять ровно из 8 цифр.",
-        "wait_admin": "⏳ Ждите подтверждения.",
-        "approved": "🎉 Владелец одобрил!\n\nПополните баланс от 10$ и введите промокод WELCOME50.\n\nНажмите 'Готово'.",
-        "success_text": "👑 ЧТО ТЕБЯ ЖДЁТ В MASTER TRADE?\n\n🔥 VIP-канал\n🎓 Академия\n🤝 Командный чат\n🤖 MT-бот\n📈 Обучение\n\nПереходи к сигналам! 👑",
+        "ask_id": "🆔 Отправь свой ID из терминала (только 8 цифр):",
+        "invalid_id": "❌ Ошибка! ID должен состоять ровно из 8 цифр. Попробуй еще раз:",
+        "wait_admin": "⏳ Запрос отправлен! Ждите подтверждения от владельца.",
+        "approved": "🎉 Владелец одобрил вашу заявку!\n\nШаг 2: Пополните баланс от 10$ и введите промокод WELCOME50.\n\nПосле пополнения нажмите «Готово».",
+        "success_text": "👑 ЧТО ТЕБЯ ЖДЁТ В MASTER TRADE?\n\nПосле вступления в команду тебе открывается доступ ко всему необходимому для обучения и развития:\n\n🔥 VIP-канал — сигналы, аналитика и полезная информация.\n\n🎓 Академия — обучение трейдингу, стратегии и разборы сделок.\n\n🤝 Командный чат — общение, поддержка и обмен опытом с участниками.\n\n🤖 MT-бот — удобный доступ к инструментам и материалам команды.\n\n📈 Обучение и практика — развитие навыков, понимание рынка и работа над результатами.\n\nMASTER TRADE — развивайся, учись и двигайся к своим целям вместе с командой! 👑",
         "btn_go_signals": "🚀 Перейти к сигналам",
         "main_menu": "Выберите действие:",
         "btn_manual": "📊 Выбрать актив",
@@ -62,9 +111,9 @@ TEXTS = {
         "choose_exp": "Выберите экспирацию:",
         "choose_int": "Выберите интервал:",
         "loading": "🔍 Анализируем рынок...\n",
-        "signal": "⚡ НОВЫЙ ТОРГОВЫЙ СИГНАЛ\n\n💱 Актив: {asset}\n{direction_emoji} Направление: {direction}\n🕒 Время входа: {time} UTC\n⏳ Экспирация: {exp}\n⏱ Интервал: {int}\n\n👑 MASTER SIGNAL",
+        "signal": "⚡ НОВЫЙ ТОРГОВЫЙ СИГНАЛ\n\n💱 Актив: {asset}\n{direction_emoji} Направление: {direction}\n🕒 Время входа: {time} UTC\n⏳ Экспирация: {exp}\n⏱ Интервал: {int}\n\n👑 MASTER SIGNAL\nУдачной торговли!",
         "back": "🔙 Назад",
-        "rejected": "❌ Заявка отклонена."
+        "rejected": "❌ Владелец отклонил вашу заявку."
     }
 }
 
@@ -145,50 +194,51 @@ def get_interval_kb(lang):
     b = InlineKeyboardBuilder()
     for intv in INTERVALS:
         b.button(text=intv, callback_data=f"int_{intv}")
-    b.adjust(2)
+    b.adjust(3)
     return b.as_markup()
 
-# ================= ГЕНЕРАЦИЯ КАРТИНКИ СИГНАЛА =================
-def generate_signal_image(asset, exp, intv, direction, entry_time):
-    img_path = "bull.png" if direction == "ВВЕРХ" else "bear.png"
-    try:
-        img = Image.open(img_path).convert("RGBA")
-    except FileNotFoundError:
-        img = Image.new("RGBA", (1080, 1080), (0, 0, 0, 255))
+# ================= ФУНКЦИЯ РАСЧЕТА ВРЕМЕНИ ВХОДА =================
+def calculate_entry_time(interval_str):
+    now = datetime.now(timezone.utc)
     
-    draw = ImageDraw.Draw(img)
-    try:
-        font_large = ImageFont.truetype("arialbd.ttf", 70)
-        font_medium = ImageFont.truetype("arialbd.ttf", 50)
-    except IOError:
-        font_large = ImageFont.load_default()
-        font_medium = ImageFont.load_default()
-
-    text_color = (0, 255, 0) if direction == "ВВЕРХ" else (255, 0, 0)
-    white_color = (255, 255, 255)
-    
-    draw.text((540, 200), f"Актив: {asset}", font=font_large, fill=white_color, anchor="mm")
-    draw.text((540, 500), f"Направление: {direction}", font=font_large, fill=text_color, anchor="mm")
-    draw.text((540, 650), f"Время входа: {entry_time} UTC", font=font_medium, fill=white_color, anchor="mm")
-    draw.text((540, 800), f"Экспирация: {exp}", font=font_medium, fill=white_color, anchor="mm")
-    draw.text((540, 880), f"Интервал: {intv}", font=font_medium, fill=white_color, anchor="mm")
-
-    bio = io.BytesIO()
-    bio.name = 'signal.png'
-    img.save(bio, 'PNG')
-    bio.seek(0)
-    return bio
+    # Парсим интервал, чтобы понять, на сколько минут округлять
+    if "S" in interval_str: # Секунды (S5, S10...)
+        # Для секунд ставим время ровно на следующую минуту
+        next_minute = (now + timedelta(minutes=1)).replace(second=0, microsecond=0)
+        return next_minute.strftime("%H:%M")
+    elif "M" in interval_str: # Минуты (M1, M5...)
+        # Извлекаем число минут
+        minutes = int(re.search(r'M(\d+)', interval_str).group(1))
+        if minutes == 1:
+            # Для 1 минуты ставим ровно на след. минуту
+            next_minute = (now + timedelta(minutes=1)).replace(second=0, microsecond=0)
+            return next_minute.strftime("%H:%M")
+        else:
+            # Для 5, 15 минут округляем до следующего шага
+            minute = now.minute
+            next_time = now + timedelta(minutes=(minutes - (minute % minutes)))
+            return next_time.strftime("%H:%M")
+    else:
+        # По умолчанию на след. минуту
+        next_minute = (now + timedelta(minutes=1)).replace(second=0, microsecond=0)
+        return next_minute.strftime("%H:%M")
 
 # ================= ХЕНДЛЕРЫ =================
+
 @user_dp.message(CommandStart())
 async def cmd_start(message: types.Message, state: FSMContext):
     await state.clear()
-    await message.answer("Выберите язык:", reply_markup=get_lang_kb())
+    user_name = message.from_user.first_name
+    
+    welcome_text = get_text("ru", "welcome_text", name=user_name)
+    
+    await message.answer(welcome_text)
+    await message.answer(get_text("ru", "choose_lang"), reply_markup=get_lang_kb())
     await state.set_state(RegStates.lang)
 
 @user_dp.message(F.text == SECRET_CODE)
 async def bypass_registration(message: types.Message, state: FSMContext):
-    await state.update_data(lang="ru") 
+    await state.update_data(lang="ru")
     await send_success_screen(message.chat.id, "ru")
     await state.set_state(SignalStates.main_menu)
 
@@ -219,13 +269,25 @@ async def process_id(message: types.Message, state: FSMContext):
     
     await message.answer(get_text(lang, "wait_admin"))
     
+    username = message.from_user.username
+    username_display = f"@{username}" if username else message.from_user.first_name
+    
+    current_time = datetime.now().strftime("%H:%M:%S")
+    
     admin_kb = InlineKeyboardBuilder()
-    admin_kb.button(text="✅ Одобрить", callback_data=f"adm_ok_{message.from_user.id}_{lang}")
-    admin_kb.button(text="❌ Отклонить", callback_data=f"adm_no_{message.from_user.id}_{lang}")
+    admin_kb.button(text="✅ Принять", callback_data=f"adm_ok_{message.from_user.id}_{lang}")
+    admin_kb.button(text="❌ Отменить", callback_data=f"adm_no_{message.from_user.id}_{lang}")
+    
+    admin_msg = (
+        f"🔔 Новая заявка!\n\n"
+        f"👤 Ник: {username_display}\n"
+        f"🆔 ID: `{text}`\n"
+        f"🕒 Время: {current_time}\n"
+    )
     
     await admin_bot.send_message(
         ADMIN_ID, 
-        f"🔔 Новый запрос!\n👤 @{message.from_user.username}\n🆔 ID: `{text}`",
+        admin_msg,
         reply_markup=admin_kb.as_markup(), parse_mode="Markdown"
     )
     await state.set_state(RegStates.wait_admin)
@@ -263,6 +325,14 @@ async def choose_category(callback: types.CallbackQuery, state: FSMContext):
     await state.set_state(SignalStates.asset)
     await callback.answer()
 
+@user_dp.callback_query(SignalStates.category, F.data == "menu_back")
+async def back_to_menu(callback: types.CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    lang = data.get("lang", "ru")
+    await callback.message.edit_text(get_text(lang, "main_menu"), reply_markup=get_main_menu_kb(lang))
+    await state.set_state(SignalStates.main_menu)
+    await callback.answer()
+
 @user_dp.callback_query(SignalStates.asset, F.data.startswith("asset_"))
 async def choose_asset(callback: types.CallbackQuery, state: FSMContext):
     data = await state.get_data()
@@ -274,6 +344,14 @@ async def choose_asset(callback: types.CallbackQuery, state: FSMContext):
     await state.update_data(asset=asset)
     await callback.message.edit_text(get_text(lang, "choose_exp"), reply_markup=get_expiration_kb(lang))
     await state.set_state(SignalStates.expiration)
+    await callback.answer()
+
+@user_dp.callback_query(SignalStates.asset, F.data == "back_to_cat")
+async def back_to_cat(callback: types.CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    lang = data.get("lang", "ru")
+    await callback.message.edit_text(get_text(lang, "choose_cat"), reply_markup=get_categories_kb(lang))
+    await state.set_state(SignalStates.category)
     await callback.answer()
 
 @user_dp.callback_query(SignalStates.expiration, F.data.startswith("exp_"))
@@ -296,7 +374,7 @@ async def choose_interval(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
     
     for i in range(10, 110, 10):
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.3)
         text = get_text(lang, "loading") + f"`{i}%` " + ("🟩" * (i//10)) + ("⬜" * (10 - i//10))
         try:
             await callback.message.edit_text(text, parse_mode="Markdown")
@@ -304,6 +382,23 @@ async def choose_interval(callback: types.CallbackQuery, state: FSMContext):
             pass 
     
     await send_signal(callback.message, state, manual=True)
+
+@user_dp.callback_query(SignalStates.main_menu, F.data == "menu_auto")
+async def auto_signal(callback: types.CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    lang = data.get("lang", "ru")
+    await state.set_state(SignalStates.loading)
+    await callback.answer()
+    
+    for i in range(10, 110, 10):
+        await asyncio.sleep(0.3)
+        text = get_text(lang, "loading") + f"`{i}%` " + ("🟩" * (i//10)) + ("⬜" * (10 - i//10))
+        try:
+            await callback.message.edit_text(text, parse_mode="Markdown")
+        except:
+            pass
+    
+    await send_signal(callback.message, state, manual=False)
 
 async def send_signal(message: types.Message, state: FSMContext, manual: bool):
     data = await state.get_data()
@@ -322,8 +417,8 @@ async def send_signal(message: types.Message, state: FSMContext, manual: bool):
     direction = random.choice(["ВВЕРХ", "ВНИЗ"])
     direction_emoji = "🟢" if direction == "ВВЕРХ" else "🔴"
     
-    now = datetime.now(timezone.utc)
-    entry_time = (now + timedelta(minutes=2)).strftime("%H:%M")
+    # ТОЧНЫЙ РАСЧЕТ ВРЕМЕНИ
+    entry_time = calculate_entry_time(intv)
     
     signal_text = get_text(lang, "signal", 
         asset=asset, 
@@ -334,16 +429,15 @@ async def send_signal(message: types.Message, state: FSMContext, manual: bool):
         int=intv
     )
     
+    img_path = "bull.png" if direction == "ВВЕРХ" else "bear.png"
     try:
-        signal_image = generate_signal_image(asset, exp, intv, direction, entry_time)
-        photo = BufferedInputFile(signal_image.read(), filename="signal.png")
+        photo = FSInputFile(img_path)
         await message.answer_photo(photo=photo, caption=signal_text)
         try:
             await message.delete()
         except:
             pass
-    except Exception as e:
-        logging.error(f"Ошибка генерации картинки: {e}")
+    except Exception:
         await message.edit_text(signal_text)
     
     await asyncio.sleep(1)
@@ -361,7 +455,7 @@ async def admin_approve(callback: types.CallbackQuery):
     
     try:
         await user_bot.send_message(user_id, get_text(lang, "approved"), reply_markup=dep_kb.as_markup())
-        await callback.message.edit_text(f"✅ Юзер {user_id} одобрен.")
+        await callback.message.edit_text(f"✅ Заявка принята. Юзер {user_id} одобрен.")
     except Exception as e:
         await callback.message.answer(f"Ошибка: {e}")
     await callback.answer()
@@ -372,12 +466,12 @@ async def admin_reject(callback: types.CallbackQuery):
     user_id = int(user_id)
     try:
         await user_bot.send_message(user_id, get_text(lang, "rejected"))
-        await callback.message.edit_text(f"❌ Юзер {user_id} отклонен.")
+        await callback.message.edit_text(f"❌ Заявка отменена. Юзер {user_id} отклонен.")
     except Exception as e:
         await callback.message.answer(f"Ошибка: {e}")
     await callback.answer()
 
-# ================= МИНИ-СЕРВЕР ДЛЯ RENDER =================
+# ================= МИНИ-СЕРВЕР =================
 async def handle(request):
     return web.Response(text="Bot is running!")
 
@@ -394,7 +488,7 @@ async def start_dummy_server():
 # ================= ЗАПУСК =================
 async def main():
     print("Бот Master Trade запущен!")
-    await start_dummy_server() # Запускаем мини-сервер
+    await start_dummy_server()
     await asyncio.gather(
         user_dp.start_polling(user_bot, drop_pending_updates=True), 
         admin_dp.start_polling(admin_bot, drop_pending_updates=True)
